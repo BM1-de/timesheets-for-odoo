@@ -129,6 +129,13 @@ bis zum Beenden der App erhalten und verlässt den Mac nicht.
 
 ## Installation
 
+Aus dem
+[Mac App Store](https://apps.apple.com/de/app/zeiterfassung-f%C3%BCr-odoo/id6826273707) — das ist
+der kürzeste Weg, Updates kommen von dort. Die Unterschiede zur Fassung von GitHub stehen unter
+[Fassung für den Mac App Store](#fassung-für-den-mac-app-store).
+
+Oder als DMG von GitHub:
+
 1. Unter [Releases](https://github.com/BM1-de/timesheets-for-odoo/releases/latest) das DMG
    laden und öffnen.
 2. *Zeiterfassung für Odoo* im Fenster auf *Applications* ziehen, das ist der Ordner *Programme*,
@@ -145,7 +152,8 @@ Für den Mac App Store gibt es eine eigene Fassung (Ziel *Zeiterfassung App Stor
 verlangt: Updates kommen über den App Store statt über Sparkle, und *Beim Anmelden am Mac öffnen*
 schaltet man selbst in den Einstellungen ein. Sonst kann sie dasselbe. Texte und Angaben für den
 Eintrag stehen in [docs/app-store.md](docs/app-store.md), die Datenschutzerklärung in
-[PRIVACY.md](PRIVACY.md).
+[PRIVACY.md](PRIVACY.md). Der veröffentlichte Eintrag, in dem auch die iPhone-App liegt, ist
+[Zeiterfassung für Odoo](https://apps.apple.com/de/app/zeiterfassung-f%C3%BCr-odoo/id6826273707).
 
 ## Updates
 
@@ -225,6 +233,35 @@ braucht einen API-Schlüssel von App Store Connect (Hinweise im Skript).
 - Sprachen: Deutsch, Englisch, Französisch. Steht keine davon in der Sprachliste des Mac,
   erscheint die App auf Deutsch.
 - Ein Odoo-Konto je Benutzer des Mac.
+
+<!-- bm1-verweise:start (scripts/readme-bm1.py, nicht von Hand ändern) -->
+
+## Weitere Odoo-Projekte von BM1
+
+| Projekt | Zweck |
+| ------- | ----- |
+| [Cc und Bcc](https://github.com/BM1-de/odoo-mail-cc-bcc) | Cc und Bcc beim Mailversand, eine einzige E-Mail an alle Empfänger |
+| [Briefanrede](https://github.com/BM1-de/odoo-partner-salutation) | Anrede am Kontakt und die passende Grußzeile in Rechnungsmails |
+| [Namenszusatz](https://github.com/BM1-de/odoo-partner-name-addition) | Zweite Namenszeile am Kontakt, gedruckt in jeder Anschrift |
+| [Stundennachweis auf der Rechnung](https://github.com/BM1-de/odoo-timesheet-invoice) | Abgerechnete Zeiteinträge auf der Rechnung, je Aufgabe summiert |
+| [Arbeitszeitgesetz](https://github.com/BM1-de/odoo-l10n-germany-arbzg) | Gesetzliche Pausen und Höchstarbeitszeit bei Anwesenheiten, Arbeitszeitkonto ab Odoo 20 |
+| [Deutsche EÜR](https://github.com/BM1-de/odoo-l10n-germany-euer) | Einnahmenüberschussrechnung mit Anlage EÜR, AVEÜR und Anlagenverzeichnis |
+| [Papierkram-Import](https://github.com/BM1-de/odoo-papierkram-import) | Kontakte, Rechnungen, Belege, Zahlungen und Zeiten aus Papierkram übernehmen |
+| [Zeiterfassung für Odoo (Windows)](https://github.com/BM1-de/timesheets-for-odoo-windows) | App im Infobereich für Zeiten und Anwesenheit |
+
+## Über BM1
+
+<a href="https://bm1.de"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/bm1/logo-bm1-negativ.svg"><img src="docs/bm1/logo-bm1.svg" alt="BM1" width="180"></picture></a>
+
+Entwickelt und gepflegt von [BM1](https://bm1.de), der Baumgärtner Marketing GmbH aus
+Bayreuth: Agentur für [Websites](https://bm1.de/websites/),
+[Webentwicklung](https://bm1.de/webentwicklung/), [SEO](https://bm1.de/seo/) und
+[individuelle digitale Lösungen](https://bm1.de/digitale-spezial-themen/). Wir arbeiten selbst
+jeden Tag mit Odoo und bauen, was uns dort fehlt. Wenn Sie Unterstützung bei Odoo, einer
+Website oder einer Anbindung brauchen, die es nicht von der Stange gibt:
+[sprechen Sie uns an](https://bm1.de/kontakt/).
+
+<!-- bm1-verweise:end -->
 
 ## Marke
 

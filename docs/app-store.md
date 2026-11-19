@@ -1,6 +1,8 @@
 # Eintrag im Mac App Store
 
 Texte und Angaben für App Store Connect. Hochgeladen wird mit `scripts/build-appstore.sh`.
+Der veröffentlichte Eintrag (App-ID 6826273707, mit der iPhone-App im selben Eintrag):
+<https://apps.apple.com/de/app/zeiterfassung-f%C3%BCr-odoo/id6826273707>.
 
 ## Für alle Sprachen
 
