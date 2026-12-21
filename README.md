@@ -234,6 +234,27 @@ braucht einen API-Schlüssel von App Store Connect (Hinweise im Skript).
   erscheint die App auf Deutsch.
 - Ein Odoo-Konto je Benutzer des Mac.
 
+## Marke
+
+Odoo ist eine Marke der Odoo S.A. Dieses Projekt ist unabhängig und steht in keiner Verbindung
+zu Odoo S.A. Das App-Symbol ist eigenes Werk und verwendet kein Logo von Odoo.
+
+## Lizenz
+
+Copyright © 2026 Baumgärtner Marketing GmbH. Lizenziert unter der
+[GNU Affero General Public License, Version 3 oder neuer](LICENSE).
+
+Die App enthält [Sparkle](https://github.com/sparkle-project/Sparkle) (© Sparkle-Projekt und
+Mitwirkende, MIT-Lizenz und weitere freie Lizenzen); der Lizenztext liegt in der App unter
+`Contents/Resources/Sparkle-LICENSE.txt` und im Repository unter
+`Zeiterfassung/Resources/Sparkle-LICENSE.txt`.
+
+*English: A macOS menu bar app to log your own timesheets and attendance in Odoo 17–19: pick
+project and task, enter the duration or time it with start and stop, check in and out with one
+click; the menu bar shows the running timer, today's project time or attendance. Uses JSON-2 (Odoo 19) or JSON-RPC (Odoo 17/18) with a personal API key stored in
+the Keychain. Signed and notarized DMG releases, updates via Sparkle. User interface in German,
+English and French. Alpha, AGPL-3.0, no warranty. Not affiliated with Odoo S.A.*
+
 <!-- bm1-verweise:start (scripts/readme-bm1.py, nicht von Hand ändern) -->
 
 ## Weitere Odoo-Projekte von BM1
@@ -262,24 +283,3 @@ Website oder einer Anbindung brauchen, die es nicht von der Stange gibt:
 [sprechen Sie uns an](https://bm1.de/kontakt/).
 
 <!-- bm1-verweise:end -->
-
-## Marke
-
-Odoo ist eine Marke der Odoo S.A. Dieses Projekt ist unabhängig und steht in keiner Verbindung
-zu Odoo S.A. Das App-Symbol ist eigenes Werk und verwendet kein Logo von Odoo.
-
-## Lizenz
-
-Copyright © 2026 Baumgärtner Marketing GmbH. Lizenziert unter der
-[GNU Affero General Public License, Version 3 oder neuer](LICENSE).
-
-Die App enthält [Sparkle](https://github.com/sparkle-project/Sparkle) (© Sparkle-Projekt und
-Mitwirkende, MIT-Lizenz und weitere freie Lizenzen); der Lizenztext liegt in der App unter
-`Contents/Resources/Sparkle-LICENSE.txt` und im Repository unter
-`Zeiterfassung/Resources/Sparkle-LICENSE.txt`.
-
-*English: A macOS menu bar app to log your own timesheets and attendance in Odoo 17–19: pick
-project and task, enter the duration or time it with start and stop, check in and out with one
-click; the menu bar shows the running timer, today's project time or attendance. Uses JSON-2 (Odoo 19) or JSON-RPC (Odoo 17/18) with a personal API key stored in
-the Keychain. Signed and notarized DMG releases, updates via Sparkle. User interface in German,
-English and French. Alpha, AGPL-3.0, no warranty. Not affiliated with Odoo S.A.*
