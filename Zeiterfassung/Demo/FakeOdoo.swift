@@ -66,11 +66,12 @@ func requestBody(of request: URLRequest) -> JSONValue? {
     request.httpBody.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
 }
 
-/// Ein kleines Odoo im Arbeitsspeicher. Beantwortet JSON-2 (wie Odoo 19) oder nur JSON-RPC
+/// Ein kleines Odoo im Arbeitsspeicher. Beantwortet JSON-2 (wie Odoo 19 und 20) oder nur JSON-RPC
 /// (wie Odoo 17/18) und hält Projekte, Aufgaben, Zeiteinträge und Anwesenheiten. Dient den Tests,
 /// den Bildschirmfotos und dem Demo-Modus (DemoServer). Alle Namen sind erfunden.
 final class FakeOdoo: @unchecked Sendable {
     enum Mode {
+        case odoo20
         case odoo19
         /// Ohne JSON-2: Odoo 18 leitet `/json/…` auf seine Anmeldeseite um.
         case odoo18
@@ -78,11 +79,14 @@ final class FakeOdoo: @unchecked Sendable {
 
         var major: Int {
             switch self {
+            case .odoo20: 20
             case .odoo19: 19
             case .odoo18: 18
             case .odoo17: 17
             }
         }
+
+        var hasJSON2: Bool { major >= 19 }
     }
 
     struct Line {
@@ -107,6 +111,11 @@ final class FakeOdoo: @unchecked Sendable {
         var outMode: String?
         /// Ohne Angabe der Mitarbeiter der Hauptfirma.
         var employeeID: Int?
+        /// Ab Odoo 20: Status, eingetragene Pause und ob die Zeile Arbeitszeit ist oder eine, die Odoo
+        /// nach seinen Zeitregeln für fehlende Stunden angelegt hat.
+        var state = "validated"
+        var breakHours = 0.0
+        var isWork = true
     }
 
     private let lock = NSLock()
@@ -122,12 +131,18 @@ final class FakeOdoo: @unchecked Sendable {
     /// Das Recht zu stempeln scheint da, eine Datensatzregel lehnt das Anlegen dann aber ab
     /// („Sachbearbeiter: Anwesenheiten verwalten“, ohne eigener Anwesenheitsgenehmiger zu sein).
     var stampDeniedByRule = false
+    /// Nur das Recht „Eigenständige Bearbeitung der Anwesenheit“ (ab Odoo 20): stempeln und ändern ja,
+    /// löschen nein. Müssen Anwesenheiten genehmigt werden, sind genehmigte (`validated`) gesperrt.
+    var editsOwnAttendanceOnly = false
+    var attendanceNeedsApproval = false
     var offline = false
     var failNextCreate = false
     /// Legt den nächsten Zeiteintrag an, aber die Antwort geht unterwegs verloren.
     var loseNextCreateResponse = false
     var failAttendanceRead = false
     var failNextWrite = false
+    /// Lehnt beim Lesen der Zeiteinträge jedes Feld ab, auch nach einem Blick in die Feldliste.
+    var rejectsLineFields = false
     /// Firmen, die der Benutzer sehen darf; die erste ist seine Hauptfirma.
     var companies: [(id: Int, name: String)] = [(1, "Muster Agentur GmbH")]
     /// Mitarbeiter des Benutzers in weiteren Firmen; `employeeID` ist der in der Hauptfirma.
@@ -194,12 +209,12 @@ final class FakeOdoo: @unchecked Sendable {
             return StubHTTPClient.redirect(to: "/web/login?redirect=\(target)", status: 303)
         }
         if path == "/json/version" {
-            return mode == .odoo19
-                ? StubHTTPClient.json(["version_info": [19, 0, 0, "final", 0, ""], "version": "19.0"])
+            return mode.hasJSON2
+                ? StubHTTPClient.json(["version_info": [.int(mode.major), 0, 0, "final", 0, ""], "version": .string("\(mode.major).0")])
                 : StubHTTPClient.html(status: 404)
         }
         if path.hasPrefix("/json/2/") {
-            guard mode == .odoo19 else { return StubHTTPClient.html(status: 404) }
+            guard mode.hasJSON2 else { return StubHTTPClient.html(status: 404) }
             // Bei mehreren Datenbanken gibt es JSON-2 nur mit Angabe der Datenbank.
             let database = request.value(forHTTPHeaderField: "X-Odoo-Database")
             guard databases.count == 1 || databases.contains(database ?? "") else { return StubHTTPClient.html(status: 404) }
@@ -273,7 +288,7 @@ final class FakeOdoo: @unchecked Sendable {
                 kwargs["vals_list"] = valsList
             }
             // Bis Odoo 18 heißt der Parameter von `write` bei Zeiteinträgen `values`; nur als Position passt er.
-            if objectMethod == "write", model == "account.analytic.line", mode != .odoo19, kwargs["vals"] != nil {
+            if objectMethod == "write", model == "account.analytic.line", !mode.hasJSON2, kwargs["vals"] != nil {
                 return error("builtins.TypeError", "AccountAnalyticLine.write() got an unexpected keyword argument 'vals'")
             }
             if objectMethod == "write", let vals = positional.first { kwargs["vals"] = vals }
@@ -332,24 +347,30 @@ final class FakeOdoo: @unchecked Sendable {
         case ("account.analytic.line", "fields_get"):
             return .success(["project_id": ["type": "many2one"], "task_id": ["type": "many2one"], "unit_amount": ["type": "float"],
                              "company_id": ["type": "many2one"], "employee_id": ["type": "many2one"],
-                             "timesheet_invoice_id": ["type": "many2one"]])
+                             invoiceField: ["type": "many2one"]])
         case ("project.project", "fields_get"):
             return .success(mode != .odoo17 ? ["allow_timesheets": ["type": "boolean"], "is_template": ["type": "boolean"]]
                                             : ["allow_timesheets": ["type": "boolean"]])
         case ("project.task", "fields_get"):
             return .success(["is_closed": ["type": "boolean"]])
         case ("hr.attendance", "fields_get"):
-            // Fehlt die App, meldet JSON-2 „nicht gefunden“, JSON-RPC einen UserError (wie Odoo 17 bis 19).
+            // Fehlt die App, meldet JSON-2 „nicht gefunden“, JSON-RPC einen UserError (wie Odoo 17 bis 20).
             var fields: [String: JSONValue] = ["check_in": ["type": "datetime"], "check_out": ["type": "datetime"],
                                                "in_mode": ["type": "selection"], "out_mode": ["type": "selection"]]
             if breakModule { fields["arbzg_missing_break"] = ["type": "float"] }
+            if mode.major >= 20 {
+                fields["state"] = ["type": "selection"]
+                fields["work_entry_type_id"] = ["type": "many2one"]
+                fields["break_duration"] = ["type": "float"]
+            }
             return attendanceInstalled
                 ? .success(.object(fields))
-                : mode == .odoo19
+                : mode.hasJSON2
                     ? .failure(Failure(name: "werkzeug.exceptions.NotFound", message: "the model 'hr.attendance' does not exist", status: 404))
                     : .failure(Failure(name: "odoo.exceptions.UserError", message: "Object hr.attendance doesn't exist", status: 200))
         case ("hr.attendance", "has_access"):
-            return mode != .odoo17 ? .success(.bool(canStamp))
+            let isDeletion = kwargs["operation"]?.stringValue == "unlink"
+            return mode != .odoo17 ? .success(.bool(canStamp && !(isDeletion && editsOwnAttendanceOnly)))
                 : .failure(Failure(name: "builtins.AttributeError", message: "has_access", status: 404))
         case ("hr.attendance", "check_access_rights"):
             return .success(.bool(canStamp))
@@ -362,6 +383,11 @@ final class FakeOdoo: @unchecked Sendable {
             let projectID = condition(domain, "project_id", "=")?.intValue ?? 0
             return .success(.array((tasks[projectID] ?? []).map { ["id": .int($0.id), "name": .string($0.name)] }))
         case ("account.analytic.line", "search_read"):
+            if let failure = unknownField(["timesheet_invoice_id", "reinvoice_move_id"].filter { $0 != invoiceField },
+                                          in: kwargs, of: model) { return .failure(failure) }
+            if rejectsLineFields {
+                return .failure(Failure(name: "builtins.ValueError", message: "Invalid field 'name' on '\(model)'", status: 500))
+            }
             var result = lines
             if let day = condition(domain, "date", "=")?.stringValue { result = result.filter { $0.date == day } }
             if let since = condition(domain, "date", ">=")?.stringValue { result = Array(result.filter { $0.date >= since }.reversed()) }
@@ -427,7 +453,14 @@ final class FakeOdoo: @unchecked Sendable {
             guard !failAttendanceRead else {
                 return .failure(Failure(name: "odoo.exceptions.AccessError", message: "Kein Zugriff auf Anwesenheiten", status: 403))
             }
+            if mode.major < 20, let failure = unknownField(["state", "work_entry_type_id", "break_duration"], in: kwargs, of: model) {
+                return .failure(failure)
+            }
             var result = attendances
+            if condition(domain, "state", "!=")?.stringValue == "refused" { result = result.filter { $0.state != "refused" } }
+            if condition(domain, "work_entry_type_id.count_as", "=")?.stringValue == "working_time" {
+                result = result.filter(\.isWork)
+            }
             if let employee = condition(domain, "employee_id", "=")?.intValue {
                 result = result.filter { owner(of: $0) == employee }
             }
@@ -442,7 +475,8 @@ final class FakeOdoo: @unchecked Sendable {
                 ["id": .int(record.id), "check_in": .string(record.checkIn),
                  "check_out": record.checkOut.map(JSONValue.string) ?? false,
                  "in_mode": record.inMode.map(JSONValue.string) ?? false,
-                 "out_mode": record.outMode.map(JSONValue.string) ?? false]
+                 "out_mode": record.outMode.map(JSONValue.string) ?? false,
+                 "break_duration": .number(record.breakHours)]
             }))
         case ("hr.attendance", "create"):
             guard canStamp, !stampDeniedByRule else {
@@ -469,6 +503,9 @@ final class FakeOdoo: @unchecked Sendable {
             guard let id = ids?.first, let index = attendances.firstIndex(where: { $0.id == id }) else {
                 return .failure(Failure(name: "odoo.exceptions.MissingError", message: "Datensatz fehlt", status: 422))
             }
+            if editsOwnAttendanceOnly, attendanceNeedsApproval, attendances[index].state == "validated" {
+                return .failure(Failure(name: "odoo.exceptions.AccessError", message: "Keine Berechtigung", status: 403))
+            }
             let vals = kwargs["vals"]?.objectValue ?? [:]
             var record = attendances[index]
             if let checkIn = vals["check_in"]?.stringValue { record.checkIn = checkIn }
@@ -480,7 +517,7 @@ final class FakeOdoo: @unchecked Sendable {
             insertMissingBreak(after: record)
             return .success(true)
         case ("hr.attendance", "unlink"):
-            guard canStamp, !stampDeniedByRule else {
+            guard canStamp, !stampDeniedByRule, !editsOwnAttendanceOnly else {
                 return .failure(Failure(name: "odoo.exceptions.AccessError", message: "Keine Berechtigung", status: 403))
             }
             let wanted = ids ?? []
@@ -500,6 +537,18 @@ final class FakeOdoo: @unchecked Sendable {
         return nil
     }
 
+    private var invoiceField: String { mode.major >= 20 ? "reinvoice_move_id" : "timesheet_invoice_id" }
+
+    /// Wie Odoo: Fragt ein Aufruf nach einem Feld, das es in dieser Version nicht gibt, scheitert er ganz.
+    private func unknownField(_ missing: [String], in kwargs: [String: JSONValue], of model: String) -> Failure? {
+        let requested = (kwargs["fields"]?.arrayValue ?? []).compactMap(\.stringValue)
+        let conditions = (kwargs["domain"]?.arrayValue ?? []).compactMap { $0.arrayValue?.first?.stringValue }
+        let names = requested + conditions.compactMap { $0.split(separator: ".").first.map(String.init) }
+        return names.first(where: missing.contains).map {
+            Failure(name: "builtins.ValueError", message: "Invalid field '\($0)' on '\(model)'", status: 500)
+        }
+    }
+
     private func lineRecord(_ line: Line) -> JSONValue {
         let projectName = projects.first { $0.id == line.projectID }?.name ?? ""
         let taskName = tasks[line.projectID]?.first { $0.id == line.taskID }?.name
@@ -514,7 +563,7 @@ final class FakeOdoo: @unchecked Sendable {
             "unit_amount": .number(line.hours),
             "company_id": companyReference(line.companyID ?? mainCompanyID),
             "employee_id": employee.map { [.int($0), .string(userName)] } ?? false,
-            "timesheet_invoice_id": line.invoiced ? [.int(9001), "RE/2026/0042"] : false,
+            invoiceField: line.invoiced ? [.int(9001), "RE/2026/0042"] : false,
         ]
     }
 

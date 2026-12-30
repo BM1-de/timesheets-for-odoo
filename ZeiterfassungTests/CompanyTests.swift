@@ -22,7 +22,7 @@ struct CompanyTests {
 
     private func service(_ odoo: FakeOdoo) -> OdooService {
         let url = URL(string: "https://odoo.example.de")!
-        let transport: any OdooTransport = odoo.mode == .odoo19
+        let transport: any OdooTransport = odoo.mode.hasJSON2
             ? JSON2Transport(baseURL: url, apiKey: odoo.apiKey, database: nil, http: odoo.client())
             : JSONRPCTransport(baseURL: url, database: "demo", uid: odoo.uid, apiKey: odoo.apiKey, http: odoo.client())
         return OdooService(transport: transport, uid: odoo.uid)
@@ -32,7 +32,7 @@ struct CompanyTests {
         let model = AppModel(preferences: Preferences(defaults: defaults), http: odoo.client(), secrets: MemorySecretStore(),
                              calendar: TestClock.calendar, clock: { TestClock.now })
         try await model.signIn(server: "odoo.example.de", apiKey: odoo.apiKey,
-                               login: odoo.mode == .odoo19 ? nil : odoo.login, database: nil)
+                               login: odoo.mode.hasJSON2 ? nil : odoo.login, database: nil)
         model.finishSignIn()
         await model.refresh(force: true)
         return model
@@ -42,7 +42,7 @@ struct CompanyTests {
         odoo.withLock { odoo.lines.first { $0.id == id } }
     }
 
-    @Test("erkennt Firmen und Mitarbeiter je Firma, die Hauptfirma zuerst", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("erkennt Firmen und Mitarbeiter je Firma, die Hauptfirma zuerst", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func discoversOrganization(mode: FakeOdoo.Mode) async throws {
         let odoo = twoCompanies(mode)
         var found = try await service(odoo).discoverCapabilities()
@@ -71,7 +71,7 @@ struct CompanyTests {
         #expect(model.attendanceCompanies.isEmpty)
     }
 
-    @Test("Odoo bucht in der Firma des Projekts, mit dem Mitarbeiter dieser Firma", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("Odoo bucht in der Firma des Projekts, mit dem Mitarbeiter dieser Firma", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func booksInProjectCompany(mode: FakeOdoo.Mode) async throws {
         let odoo = twoCompanies(mode)
         let service = service(odoo)
@@ -113,7 +113,7 @@ struct CompanyTests {
         #expect(model.companyName(of: try #require(model.projects.first { $0.id == 4 })) == "Ohne Firma")
     }
 
-    @Test("wechselt ein Eintrag die Firma, wechselt die App auch den Mitarbeiter", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("wechselt ein Eintrag die Firma, wechselt die App auch den Mitarbeiter", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func switchesEmployee(mode: FakeOdoo.Mode) async throws {
         let odoo = twoCompanies(mode)
         odoo.withLock {

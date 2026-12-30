@@ -389,6 +389,12 @@ final class AppModel {
     }
 
     func refresh(force: Bool = false) async {
+        await refresh(force: force, renewsFields: true)
+    }
+
+    /// - Parameter renewsFields: Fragt die App nach einem Feld, das Odoo nicht mehr kennt, die Feldliste
+    ///   neu holen und noch einmal laden, höchstens einmal je Durchgang.
+    private func refresh(force: Bool, renewsFields: Bool) async {
         guard screen == .main, let service else { return }
         now = clock()
         if !force, let lastRefresh, now.timeIntervalSince(lastRefresh) < 15 { return }
@@ -407,6 +413,11 @@ final class AppModel {
         // Ein älteres Ergebnis, das nach einem neueren eintrifft, wird verworfen, ebenso alles
         // von vor einer An- oder Abmeldung.
         guard generation > appliedGeneration else { return }
+        if renewsFields, snapshot.hasUnknownField {
+            await refreshCapabilities()
+            await refresh(force: true, renewsFields: false)
+            return
+        }
         appliedGeneration = generation
         let failures = apply(snapshot, for: request)
         if let failure = failures.min(by: { Self.weight(of: $0.error) < Self.weight(of: $1.error) }) {
@@ -452,6 +463,14 @@ final class AppModel {
         var timesheets: Result<Timesheets, any Error>?
         var attendance: Result<Attendance, any Error>?
         var projects: Result<Projects, any Error>?
+
+        var hasUnknownField: Bool {
+            func isUnknown<Part>(_ result: Result<Part, any Error>?) -> Bool {
+                guard case .failure(let error as OdooError)? = result else { return false }
+                return error.isUnknownField
+            }
+            return isUnknown(timesheets) || isUnknown(attendance) || isUnknown(projects)
+        }
     }
 
     private struct LoadFailure {
@@ -1171,7 +1190,9 @@ final class AppModel {
             if capabilities?.canStamp == true {
                 summary.buttonTitle = openPeriod == nil ? String(localized: "Einstempeln") : String(localized: "Ausstempeln")
             } else {
-                let rights = String(localized: "Stempeln geht hier nur mit dem Odoo-Recht „Sachbearbeiter: Alle Anwesenheiten verwalten“ oder als eigener Anwesenheitsgenehmiger. Bis dahin in Odoo stempeln; Korrekturen trägt die für Anwesenheiten zuständige Person ein.")
+                let rights = capabilities?.schema.attendanceHasStatus == true
+                    ? String(localized: "Stempeln geht hier nur mit dem Odoo-Recht „Eigenständige Bearbeitung der Anwesenheit“. Bis dahin in Odoo stempeln; Korrekturen trägt die für Anwesenheiten zuständige Person ein.")
+                    : String(localized: "Stempeln geht hier nur mit dem Odoo-Recht „Sachbearbeiter: Alle Anwesenheiten verwalten“ oder als eigener Anwesenheitsgenehmiger. Bis dahin in Odoo stempeln; Korrekturen trägt die für Anwesenheiten zuständige Person ein.")
                 summary.note = preferences.stampingRefused ? String(localized: "Odoo hat das Stempeln abgelehnt.") + " " + rights : rights
             }
         } else if let first = list.first {
@@ -1197,8 +1218,11 @@ final class AppModel {
         return summary
     }
 
-    /// Anwesenheiten ändern, nachtragen und löschen darf, wer auch stempeln darf.
+    /// Anwesenheiten ändern und nachtragen darf, wer auch stempeln darf.
     var canEditAttendance: Bool { attendanceActive && capabilities?.canStamp == true }
+
+    /// Löschen ist ab Odoo 20 ein eigenes Recht, davor gehört es dazu.
+    var canDeleteAttendance: Bool { canEditAttendance && capabilities?.canDeleteAttendance != false }
 
     /// „Zeiten des Tages“: aufgeklappt, wenn gewünscht oder wenn etwas zu prüfen ist.
     var showsAttendanceList: Bool {
@@ -1242,10 +1266,15 @@ final class AppModel {
     }
 
     private func pauseMinutes(_ periods: [AttendancePeriod]) -> Int {
-        zip(periods, periods.dropFirst()).reduce(0) { sum, pair in
+        zip(periods, periods.dropFirst()).reduce(recordedBreakMinutes(periods)) { sum, pair in
             guard let checkOut = pair.0.checkOut else { return sum }
             return sum + max(0, Int(pair.1.checkIn.timeIntervalSince(checkOut) / 60))
         }
+    }
+
+    /// Pausen, die in Odoo an den Anwesenheiten selbst eingetragen sind.
+    private func recordedBreakMinutes(_ periods: [AttendancePeriod]) -> Int {
+        periods.reduce(0) { $0 + $1.breakMinutes }
     }
 
     func toggleAttendance() async {
@@ -1290,6 +1319,14 @@ final class AppModel {
         capabilities?.canStamp = false
         preferences.cachedCapabilities = capabilities
         attendanceEditor = nil
+    }
+
+    /// Ab Odoo 20 kann das Recht an der einzelnen Anwesenheit fehlen, etwa wenn sie schon genehmigt ist.
+    /// Das Stempeln betrifft es dann nicht.
+    private var rightsDependOnPeriod: Bool { capabilities?.schema.attendanceHasStatus == true }
+
+    private static var periodRefusedMessage: String {
+        String(localized: "Odoo hat das abgelehnt. Diese Anwesenheit darfst du nicht mehr ändern oder löschen, etwa weil sie schon genehmigt ist.")
     }
 
     // MARK: - Anwesenheit korrigieren
@@ -1420,16 +1457,13 @@ final class AppModel {
                         isProblem: false)
         }
         let list = shownPeriods.map { period -> AttendancePeriod in
-            if period.id == before.id {
-                return AttendancePeriod(id: period.id, checkIn: period.checkIn, checkOut: from, inMode: period.inMode, outMode: period.outMode)
-            }
-            if period.id == after.id {
-                return AttendancePeriod(id: period.id, checkIn: to, checkOut: period.checkOut, inMode: period.inMode, outMode: period.outMode)
-            }
-            return period
+            var changed = period
+            if period.id == before.id { changed.checkOut = from }
+            if period.id == after.id { changed.checkIn = to }
+            return changed
         }
         let work = attendanceMinutes(list)
-        let breaks = zip(list, list.dropFirst()).reduce(0) { sum, pair in
+        let breaks = zip(list, list.dropFirst()).reduce(recordedBreakMinutes(list)) { sum, pair in
             guard let checkOut = pair.0.checkOut else { return sum }
             let gap = max(0, Int(pair.1.checkIn.timeIntervalSince(checkOut) / 60))
             return gap >= rules.minimumGap || pair.1.isTechnical ? sum + gap : sum
@@ -1460,7 +1494,7 @@ final class AppModel {
             guard let from = resolveTime(editor.from, original: period.checkIn) else { return nil }
             let to = period.isOpen ? now : resolveTime(editor.to, original: period.checkOut)
             guard let to, to > from else { return nil }
-            return String(localized: "\(DurationInput.format(Int(to.timeIntervalSince(from) / 60))) Std.")
+            return String(localized: "\(DurationInput.format(max(0, Int(to.timeIntervalSince(from) / 60) - period.breakMinutes))) Std.")
         case .gap(let before, let after):
             guard let start = before.checkOut, let from = resolveTime(editor.from, original: start),
                   let to = resolveTime(editor.to, original: after.checkIn), to > from else { return nil }
@@ -1515,8 +1549,12 @@ final class AppModel {
             guard token == sessionToken else { return }
             isSavingAttendance = false
             if case .accessDenied? = error as? OdooError {
-                markStampingRefused()
-                attendanceNotice = AttendanceNotice(kind: .warning, text: Self.message(for: error))
+                if editor.kind != .add, rightsDependOnPeriod {
+                    attendanceEditor?.error = Self.periodRefusedMessage
+                } else {
+                    markStampingRefused()
+                    attendanceNotice = AttendanceNotice(kind: .warning, text: Self.message(for: error))
+                }
             } else {
                 attendanceEditor?.error = Self.message(for: error)
                 if case .unauthorized? = error as? OdooError { handle(error) }
@@ -1551,6 +1589,7 @@ final class AppModel {
 
     func askToDelete(_ deletion: Deletion) {
         if case .entry(let entry) = deletion, entry.lock != nil { return }
+        if case .period = deletion, !canDeleteAttendance { return }
         pendingDeletion = deletion
     }
 
@@ -1627,11 +1666,13 @@ final class AppModel {
             guard token == sessionToken else { return }
             isDeleting = false
             pendingDeletion = nil
-            let message = Self.message(for: error)
+            var message = Self.message(for: error)
             switch deletion {
             case .entry: saveError = message
             case .period:
-                if case .accessDenied? = error as? OdooError { markStampingRefused() }
+                if case .accessDenied? = error as? OdooError {
+                    if rightsDependOnPeriod { message = Self.periodRefusedMessage } else { markStampingRefused() }
+                }
                 if attendanceEditor != nil { attendanceEditor?.error = message } else {
                     attendanceNotice = AttendanceNotice(kind: .warning, text: message)
                 }

@@ -58,6 +58,13 @@ enum OdooError: Error, Equatable, Sendable {
         }
     }
 
+    /// Die Anfrage nennt ein Feld, das es in dieser Datenbank nicht (mehr) gibt, etwa nach einem Wechsel
+    /// der Odoo-Version. Odoo übersetzt diese Meldung nicht.
+    var isUnknownField: Bool {
+        if case .server(let message) = self { return message.hasPrefix("Invalid field ") }
+        return false
+    }
+
     /// „Object hr.attendance doesn't exist“ (Odoo 19 ohne Übersetzung; ältere Versionen übersetzten
     /// den Satz, deshalb auch deutsch und französisch).
     private static func isMissingModel(_ message: String) -> Bool {

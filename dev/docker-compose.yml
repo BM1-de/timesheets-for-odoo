@@ -1,5 +1,5 @@
 # Test-Odoo für die Entwicklung der App, nur auf diesem Rechner erreichbar.
-# Start und API-Schlüssel: dev/start-test-odoo.sh
+# Start, Version und API-Schlüssel: dev/start-test-odoo.sh
 services:
   db:
     image: postgres:17
@@ -11,11 +11,11 @@ services:
       - db-data:/var/lib/postgresql/data
 
   odoo:
-    image: odoo:19.0
+    image: odoo:${ODOO_VERSION:-19.0}
     depends_on:
       - db
     ports:
-      - "127.0.0.1:8079:8069"
+      - "127.0.0.1:${ODOO_PORT:-8079}:8069"
     environment:
       HOST: db
       USER: odoo

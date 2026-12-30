@@ -323,7 +323,7 @@ private struct AttendanceEditorView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
-                if case .period(let period) = editor.kind {
+                if case .period(let period) = editor.kind, model.canDeleteAttendance {
                     Button { model.askToDelete(.period(period)) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.red)

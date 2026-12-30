@@ -6,7 +6,7 @@ import Foundation
 import Testing
 @testable import Zeiterfassung
 
-/// Tests gegen ein echtes Test-Odoo, z. B. aus `dev/start-test-odoo.sh`.
+/// Tests gegen ein echtes Test-Odoo aus `dev/start-test-odoo.sh`.
 /// Sie laufen nur, wenn die Umgebungsvariablen gesetzt sind, und schreiben Testdaten:
 ///
 ///     TEST_RUNNER_ZEITERFASSUNG_LIVE_URL=http://localhost:8079 \
@@ -100,8 +100,10 @@ struct LiveOdooTests {
         service.schema = found.schema
         #expect(found.timesheets == .available)
 
+        // Ein Projekt ohne Auftrag: In frühen Fassungen von Odoo 20 kann ohne Verkaufs- oder Projektrechte
+        // niemand einen Zeiteintrag löschen, der zu einem Auftrag gehört.
         let projects = try await service.projects()
-        let project = try #require(projects.first)
+        let project = try #require(projects.first { $0.name == "Gemeinsames Projekt" })
         let tasks = try await service.tasks(projectID: project.id)
         let day = CalendarDay.today()
         let before = try await service.timesheets(on: day).count
@@ -132,7 +134,7 @@ struct LiveOdooTests {
         #expect(try await service.timesheets(on: day).contains { $0.id == id } == false)
 
         if found.attendance == .available, found.canStamp, let employeeID = found.employeeID {
-            try await correctAttendance(service, employeeID: employeeID)
+            try await correctAttendance(service, employeeID: employeeID, canDelete: found.canDeleteAttendance != false)
             guard config.stampsNow else { return }
             if let open = try await service.openAttendance() {
                 try await service.checkOut(attendanceID: open.id, at: Date())
@@ -157,7 +159,7 @@ struct LiveOdooTests {
 
     /// Nachtragen, korrigieren und löschen, an einem Tag weit zurück, damit sich nichts mit früheren
     /// Testläufen überschneidet.
-    private func correctAttendance(_ service: OdooService, employeeID: Int) async throws {
+    private func correctAttendance(_ service: OdooService, employeeID: Int, canDelete: Bool) async throws {
         let calendar = Calendar.gregorianLocal
         let day = CalendarDay.today().adding(days: -Int.random(in: 4000...9000))
         let start = try #require(calendar.date(bySettingHour: 8, minute: 0, second: 0, of: day.startDate()))
@@ -184,15 +186,43 @@ struct LiveOdooTests {
                                             to: start.addingTimeInterval(2 * 3600))
         }
 
+        guard canDelete else {
+            await #expect(throws: OdooError.self) { try await service.deleteAttendance(id: added.id) }
+            return
+        }
         try await service.deleteAttendance(id: added.id)
         #expect(try await service.attendances(on: day, employeeID: employeeID).isEmpty)
+    }
+
+    @Test("abgerechnet: gesperrt bis auf die Beschreibung, wie Odoo es hält")
+    func invoicedEntry() async throws {
+        let session = try await Connector(http: http).connect(serverURL: config.url, apiKey: config.apiKey,
+                                                              login: config.login, database: config.database)
+        var service = service(session)
+        service.schema = try await service.discoverCapabilities().schema
+        // Den Eintrag legt dev/start-test-odoo.sh an.
+        let day = CalendarDay(year: 2026, month: 1, day: 15)
+        let entry = try #require(try await service.timesheets(on: day).first)
+        #expect(entry.lock == .invoiced)
+
+        var draft = TimesheetDraft(projectID: try #require(entry.project?.id), taskID: entry.task?.id,
+                                   description: entry.description, minutes: entry.minutes, day: day)
+        do {
+            try await service.updateTimesheet(id: entry.id, to: draft, descriptionOnly: true)
+        } catch OdooError.accessDenied {
+            // Ohne Leserecht auf Rechnungen lehnt Odoo auch die Beschreibung ab, in jeder Version.
+        }
+        draft.minutes += 15
+        await #expect(throws: OdooError.self) { try await service.updateTimesheet(id: entry.id, to: draft) }
+        await #expect(throws: OdooError.self) { try await service.deleteTimesheet(id: entry.id) }
+        #expect(try await service.timesheets(on: day).first?.minutes == entry.minutes)
     }
 
     @Test("mehrere Firmen: Odoo bucht in der Firma des Projekts, die App stellt beim Ändern den Mitarbeiter um",
           .enabled(if: LiveConfig.current?.multiCompanyKey != nil))
     func multiCompany() async throws {
         let key = try #require(config.multiCompanyKey)
-        let session = try await Connector(http: http).connect(serverURL: config.url, apiKey: key, login: nil,
+        let session = try await Connector(http: http).connect(serverURL: config.url, apiKey: key, login: "zweifirmen",
                                                               database: config.database)
         var service = OdooService(transport: session.makeTransport(apiKey: key, http: http), uid: session.uid,
                                   context: ["lang": "de_DE"])

@@ -19,7 +19,7 @@ struct AppModelTests {
     private func signedIn(_ odoo: FakeOdoo, http: (any HTTPClient)? = nil, clock: MovingClock? = nil) async throws -> AppModel {
         let model = makeModel(odoo, http: http, clock: clock)
         try await model.signIn(server: "odoo.example.de", apiKey: odoo.apiKey,
-                               login: odoo.mode == .odoo19 ? nil : odoo.login, database: nil)
+                               login: odoo.mode.hasJSON2 ? nil : odoo.login, database: nil)
         model.finishSignIn()
         await model.refresh(force: true)
         return model
@@ -79,7 +79,7 @@ struct AppModelTests {
         #expect(second.capabilities?.userName == "Erika Mustermann")
     }
 
-    @Test("bucht einen Eintrag: Projekt, Aufgabe, Dauer, Summe", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("bucht einen Eintrag: Projekt, Aufgabe, Dauer, Summe", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func booksEntry(mode: FakeOdoo.Mode) async throws {
         let odoo = FakeOdoo(mode: mode)
         let model = try await signedIn(odoo)
@@ -233,6 +233,11 @@ struct AppModelTests {
         #expect(summary.note?.contains("„Sachbearbeiter: Alle Anwesenheiten verwalten“") == true)
         #expect(summary.note?.hasPrefix("Odoo hat") == false)
         #expect(summary.title == "Nicht eingestempelt")
+
+        let current = FakeOdoo(mode: .odoo20)
+        current.canStamp = false
+        let note = try await signedIn(current).attendanceSummary.note
+        #expect(note?.contains("„Eigenständige Bearbeitung der Anwesenheit“") == true)
     }
 
     @Test("nur Anwesenheit: Zeiten als Liste, in der Menüleiste die Anwesenheit")
@@ -536,6 +541,36 @@ struct AppModelTests {
         let second = makeModel(several)
         try await second.signIn(server: "odoo.example.de", apiKey: several.apiKey, login: several.login, database: " test ")
         #expect(second.preferences.loginHints?.database == "test")
+    }
+
+    @Test("wechselt der Server auf Odoo 20, holt die App die Feldliste neu und lädt weiter")
+    func serverUpgrade() async throws {
+        let odoo = FakeOdoo(mode: .odoo19)
+        odoo.withLock {
+            odoo.lines = [.init(id: 1, date: "2026-10-23", name: "Beiträge", projectID: 2, taskID: 21, hours: 2.5, invoiced: true)]
+        }
+        let model = try await signedIn(odoo)
+        #expect(model.entries.first?.lock == .invoiced)
+
+        odoo.withLock { odoo.mode = .odoo20 }
+        await model.refresh(force: true)
+        #expect(model.notice == nil)
+        #expect(model.entries.first?.lock == .invoiced)
+        #expect(model.capabilities?.schema.lineInvoiceField == "reinvoice_move_id")
+        #expect(model.preferences.cachedCapabilities?.schema.lineInvoiceField == "reinvoice_move_id")
+        #expect(!model.isLoading)
+    }
+
+    @Test("bleibt ein Feld unbekannt, holt die App die Feldliste nur einmal und meldet den Fehler")
+    func unknownFieldStays() async throws {
+        let odoo = FakeOdoo(mode: .odoo20)
+        let model = try await signedIn(odoo)
+        func fieldRequests() -> Int { odoo.withLock { odoo.log.filter { $0 == "account.analytic.line.fields_get" }.count } }
+        let before = fieldRequests()
+        odoo.withLock { odoo.rejectsLineFields = true }
+        await model.refresh(force: true)
+        #expect(fieldRequests() == before + 1)
+        #expect(model.notice != nil)
     }
 
     @Test("Link „In Odoo öffnen“ je nach Version")

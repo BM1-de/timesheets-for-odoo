@@ -14,7 +14,7 @@ struct EditingTests {
         let model = AppModel(preferences: Preferences(defaults: defaults), http: odoo.client(), secrets: MemorySecretStore(),
                              calendar: TestClock.calendar, clock: { TestClock.now })
         try await model.signIn(server: "odoo.example.de", apiKey: odoo.apiKey,
-                               login: odoo.mode == .odoo19 ? nil : odoo.login, database: nil)
+                               login: odoo.mode.hasJSON2 ? nil : odoo.login, database: nil)
         model.finishSignIn()
         await model.refresh(force: true)
         return model
@@ -30,7 +30,7 @@ struct EditingTests {
 
     // MARK: - Zeiteinträge
 
-    @Test("ein Eintrag öffnet sich im Formular; danach kommt der angefangene neue zurück", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("ein Eintrag öffnet sich im Formular; danach kommt der angefangene neue zurück", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func editsEntry(mode: FakeOdoo.Mode) async throws {
         let odoo = FakeOdoo(mode: mode)
         odoo.withLock { odoo.lines = [.init(id: 1, date: "2026-10-23", name: "Plugin-Updates", projectID: 2, taskID: 21, hours: 0.25)] }
@@ -137,7 +137,7 @@ struct EditingTests {
         #expect(line(odoo, 2)?.name == "Abstimmung mit dem Verlag")
     }
 
-    @Test("abgerechnet: nur die Beschreibung lässt sich ändern, löschen nicht", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("abgerechnet: nur die Beschreibung lässt sich ändern, löschen nicht", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func invoicedEntry(mode: FakeOdoo.Mode) async throws {
         let odoo = FakeOdoo(mode: mode)
         odoo.withLock {
@@ -160,7 +160,7 @@ struct EditingTests {
         #expect(model.pendingDeletion == nil)
     }
 
-    @Test("Löschen erst nach der Rückfrage", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("Löschen erst nach der Rückfrage", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func deletesEntry(mode: FakeOdoo.Mode) async throws {
         let odoo = FakeOdoo(mode: mode)
         odoo.withLock { odoo.lines = [.init(id: 1, date: "2026-10-23", name: "Plugin-Updates", projectID: 2, taskID: 21, hours: 0.25)] }
@@ -241,7 +241,7 @@ struct EditingTests {
         #expect(model.showsAttendanceList)
     }
 
-    @Test("Beginn korrigieren", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("Beginn korrigieren", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func correctsStart(mode: FakeOdoo.Mode) async throws {
         let odoo = FakeOdoo(mode: mode)
         today(odoo)
@@ -322,7 +322,7 @@ struct EditingTests {
         #expect(model.attendanceEditor?.error == "Die Pause muss zwischen 08:12 und jetzt liegen.")
     }
 
-    @Test("an einem Tag ohne Anwesenheit nachtragen", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("an einem Tag ohne Anwesenheit nachtragen", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func addsMissingDay(mode: FakeOdoo.Mode) async throws {
         let odoo = FakeOdoo(mode: mode)
         let model = try await signedIn(odoo)
@@ -341,7 +341,7 @@ struct EditingTests {
         #expect(model.attendanceSummary.title == "Anwesend 08:00 – 12:30")
     }
 
-    @Test("Zeitraum löschen nach Rückfrage", arguments: [FakeOdoo.Mode.odoo19, .odoo18, .odoo17])
+    @Test("Zeitraum löschen nach Rückfrage", arguments: [FakeOdoo.Mode.odoo20, .odoo19, .odoo18, .odoo17])
     func deletesPeriod(mode: FakeOdoo.Mode) async throws {
         let odoo = FakeOdoo(mode: mode)
         today(odoo)
@@ -395,6 +395,56 @@ struct EditingTests {
         #expect(model.attendanceEditor == nil)
         model.addAttendancePeriod()
         #expect(model.attendanceEditor == nil)
+    }
+
+    @Test("Odoo 20: wer nur eigene Anwesenheiten bearbeiten darf, stempelt und korrigiert, löscht aber nicht")
+    func ownAttendanceOnly() async throws {
+        let odoo = FakeOdoo(mode: .odoo20)
+        odoo.editsOwnAttendanceOnly = true
+        today(odoo)
+        let model = try await signedIn(odoo)
+        #expect(model.canEditAttendance)
+        #expect(!model.canDeleteAttendance)
+        let first = try period(model, 1)
+        model.askToDelete(.period(first))
+        #expect(model.pendingDeletion == nil)
+
+        model.editPeriod(first)
+        model.attendanceEditor?.from = "8:00"
+        await model.saveAttendance()
+        #expect(attendance(odoo, 1)?.checkIn == "2026-10-23 06:00:00")
+        await model.toggleAttendance()
+        #expect(attendance(odoo, 2)?.checkOut != nil)
+    }
+
+    @Test("Odoo 20: Eine genehmigte Anwesenheit ist gesperrt, das Stempeln bleibt")
+    func approvedAttendance() async throws {
+        let odoo = FakeOdoo(mode: .odoo20)
+        odoo.editsOwnAttendanceOnly = true
+        odoo.attendanceNeedsApproval = true
+        today(odoo)
+        let model = try await signedIn(odoo)
+        model.editPeriod(try period(model, 1))
+        model.attendanceEditor?.from = "8:00"
+        await model.saveAttendance()
+        #expect(model.attendanceEditor?.error?.contains("schon genehmigt") == true)
+        #expect(attendance(odoo, 1)?.checkIn == "2026-10-23 06:12:00")
+        #expect(model.capabilities?.canStamp == true)
+        #expect(!model.preferences.stampingRefused)
+    }
+
+    @Test("Odoo 20: eine an der Anwesenheit eingetragene Pause zählt als Pause, nicht als Arbeit")
+    func recordedBreak() async throws {
+        let odoo = FakeOdoo(mode: .odoo20)
+        odoo.withLock {
+            odoo.attendances = [.init(id: 1, checkIn: "2026-10-23 06:00:00", checkOut: "2026-10-23 10:00:00", breakHours: 0.5),
+                                .init(id: 2, checkIn: "2026-10-23 10:30:00", checkOut: nil)]
+        }
+        let model = try await signedIn(odoo)
+        #expect(model.attendanceSummary.rows.map(\.duration) == ["3:30", "0:30", "2:22"])
+        #expect(model.attendanceSummary.subtitle == "Heute 5:52 Std. · Pause 1:00")
+        model.editPeriod(try period(model, 1))
+        #expect(model.attendanceEditorDuration == "3:30 Std.")
     }
 
     @Test("lehnt Odoo die Korrektur ab, verschwindet das Bearbeiten bis zur erneuten Prüfung")

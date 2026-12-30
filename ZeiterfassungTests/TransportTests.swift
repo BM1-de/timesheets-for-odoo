@@ -152,14 +152,14 @@ struct JSONRPCTransportTests {
 struct ConnectorTests {
     let url = URL(string: "https://odoo.example.de")!
 
-    @Test("Odoo 19: API-Schlüssel genügt")
-    func json2() async throws {
-        let odoo = FakeOdoo(mode: .odoo19)
+    @Test("ab Odoo 19 genügt der API-Schlüssel", arguments: [FakeOdoo.Mode.odoo20, .odoo19])
+    func json2(mode: FakeOdoo.Mode) async throws {
+        let odoo = FakeOdoo(mode: mode)
         let session = try await Connector(http: odoo.client()).connect(serverURL: url, apiKey: odoo.apiKey, login: nil, database: nil)
         #expect(session.interface == .json2)
         #expect(session.uid == 7)
         #expect(session.language == "de_DE")
-        #expect(session.serverMajorVersion == 19)
+        #expect(session.serverMajorVersion == mode.major)
     }
 
     @Test("Odoo 19: mehrere Datenbanken verlangen den Namen, statt nach dem Benutzernamen zu fragen")

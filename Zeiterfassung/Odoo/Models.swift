@@ -20,7 +20,7 @@ struct ProjectTask: Identifiable, Hashable, Sendable {
 struct TimesheetEntry: Identifiable, Hashable, Sendable {
     /// Warum Odoo einen Eintrag nicht mehr ändern lässt.
     enum Lock: Hashable, Sendable {
-        /// Abgerechnet (`timesheet_invoice_id`): Dauer, Datum, Projekt und Aufgabe stehen fest,
+        /// Abgerechnet (`Schema.lineInvoiceField`): Dauer, Datum, Projekt und Aufgabe stehen fest,
         /// löschen geht nicht, die Beschreibung bleibt änderbar.
         case invoiced
         /// Freigegeben (`validated`, Odoo Enterprise): nur noch die Freigebenden dürfen ändern.
@@ -56,11 +56,13 @@ struct TimesheetDraft: Sendable, Equatable {
 /// Eine Anwesenheit (`hr.attendance`): eingestempelt bis ausgestempelt.
 struct AttendancePeriod: Identifiable, Hashable, Sendable {
     let id: Int
-    let checkIn: Date
-    let checkOut: Date?
+    var checkIn: Date
+    var checkOut: Date?
     /// Wie ein- und ausgestempelt wurde (`in_mode`, `out_mode`, ab Odoo 17), etwa `manual`.
     var inMode: String?
     var outMode: String?
+    /// In Odoo eingetragene Pause innerhalb der Anwesenheit (`break_duration`, ab Odoo 20).
+    var breakMinutes = 0
 
     var isOpen: Bool { checkOut == nil }
 
@@ -71,9 +73,9 @@ struct AttendancePeriod: Identifiable, Hashable, Sendable {
     /// einer Anwesenheit, in die Odoo die gesetzliche Pause eingefügt hat.
     var isTechnical: Bool { inMode == "technical" }
 
-    /// Dauer in Minuten; läuft die Anwesenheit noch, bis `now`.
+    /// Dauer in Minuten ohne die eingetragene Pause; läuft die Anwesenheit noch, bis `now`.
     func minutes(until now: Date) -> Int {
-        max(0, Int(((checkOut ?? now).timeIntervalSince(checkIn) / 60).rounded(.down)))
+        max(0, Int(((checkOut ?? now).timeIntervalSince(checkIn) / 60).rounded(.down)) - breakMinutes)
     }
 }
 
@@ -92,9 +94,12 @@ struct Capabilities: Codable, Equatable, Sendable {
     var userName: String
     var timesheets: Status
     var attendance: Status
-    /// Darf Anwesenheiten anlegen, ändern und löschen, also stempeln und korrigieren; in Odoo mit
-    /// „Sachbearbeiter: Alle Anwesenheiten verwalten“ oder als eigener Anwesenheitsgenehmiger.
+    /// Darf Anwesenheiten anlegen und ändern, also stempeln und korrigieren; in Odoo mit
+    /// „Sachbearbeiter: Alle Anwesenheiten verwalten“ oder als eigener Anwesenheitsgenehmiger, ab
+    /// Odoo 20 auch mit „Eigenständige Bearbeitung der Anwesenheit“.
     var canStamp: Bool
+    /// `false`: darf stempeln und korrigieren, aber keine Anwesenheit löschen. Das gibt es ab Odoo 20.
+    var canDeleteAttendance: Bool?
     /// Mitarbeiter, mit dem die App stempelt: der des Benutzers in seiner Hauptfirma oder der in
     /// den Einstellungen gewählte.
     var employeeID: Int?
@@ -142,12 +147,15 @@ struct Schema: Codable, Equatable, Sendable {
     var projectHasTemplates = false
     /// `project.task.is_closed`
     var taskHasIsClosed = false
-    /// `account.analytic.line.timesheet_invoice_id` (mit der Odoo-App Verkauf)
-    var lineHasInvoice = false
+    /// Rechnung an `account.analytic.line` (mit der Odoo-App Verkauf): `reinvoice_move_id` ab Odoo 20,
+    /// davor `timesheet_invoice_id`
+    var lineInvoiceField: String?
     /// `account.analytic.line.validated` (Odoo Enterprise)
     var lineHasValidated = false
     /// `hr.attendance.in_mode` und `out_mode` (ab Odoo 17)
     var attendanceHasModes = false
+    /// `hr.attendance.state`, `work_entry_type_id` und `break_duration` (ab Odoo 20)
+    var attendanceHasStatus = false
     /// Pausenregeln des Moduls Arbeitszeitgesetz (`l10n_de_hr_attendance_arbzg`), falls installiert.
     var breakRules: BreakRules?
 
@@ -158,9 +166,10 @@ struct Schema: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projectHasTemplates = try container.decodeIfPresent(Bool.self, forKey: .projectHasTemplates) ?? false
         taskHasIsClosed = try container.decodeIfPresent(Bool.self, forKey: .taskHasIsClosed) ?? false
-        lineHasInvoice = try container.decodeIfPresent(Bool.self, forKey: .lineHasInvoice) ?? false
+        lineInvoiceField = try container.decodeIfPresent(String.self, forKey: .lineInvoiceField)
         lineHasValidated = try container.decodeIfPresent(Bool.self, forKey: .lineHasValidated) ?? false
         attendanceHasModes = try container.decodeIfPresent(Bool.self, forKey: .attendanceHasModes) ?? false
+        attendanceHasStatus = try container.decodeIfPresent(Bool.self, forKey: .attendanceHasStatus) ?? false
         breakRules = try container.decodeIfPresent(BreakRules.self, forKey: .breakRules)
     }
 }

@@ -66,9 +66,9 @@ Projektzeit von heute oder die Anwesenheit.
 ## Voraussetzungen
 
 - macOS 14 Sonoma oder neuer, Apple Silicon oder Intel
-- Odoo 17, 18 oder 19, Community oder Enterprise, selbst betrieben, auf Odoo.sh oder Odoo Online.
-  Erprobt ist bisher Odoo 19 (Community); den Weg für Odoo 17 und 18 prüfen die Tests gegen
-  Odoo 19, das die ältere Schnittstelle noch anbietet, und gegen ein simuliertes Odoo 17.
+- Odoo 17, 18, 19 oder 20, Community oder Enterprise, selbst betrieben, auf Odoo.sh oder Odoo
+  Online. Erprobt sind Odoo 19 und 20 (Community); Odoo 17 und 18 prüfen die Tests gegen eine
+  Testdatenbank.
 - die Odoo-Apps *Zeiterfassung* und/oder *Anwesenheiten*; der Odoo-Benutzer muss mit einem
   Mitarbeiter verknüpft sein
 - ein API-Schlüssel des eigenen Odoo-Benutzers
@@ -99,8 +99,10 @@ bis zum Beenden der App erhalten und verlässt den Mac nicht.
 - **Stempeln und Korrigieren:** Über die Schnittstelle erlaubt Odoo das Anlegen und Ändern von
   Anwesenheiten nur mit dem Recht *Sachbearbeiter: Alle Anwesenheiten verwalten* oder als
   Administrator, außerdem wenn man beim eigenen Mitarbeiter als *Anwesenheitsgenehmiger*
-  eingetragen ist. Ohne dieses Recht zeigt die App die Anwesenheit nur an und weist darauf hin;
-  gestempelt wird dann weiter in Odoo, Korrekturen trägt die zuständige Person ein.
+  eingetragen ist. Ab Odoo 20 genügt das Recht *Eigenständige Bearbeitung der Anwesenheit*; löschen
+  darf man damit nicht, und genehmigte Anwesenheiten sind gesperrt. Ohne das nötige Recht zeigt die
+  App die Anwesenheit nur an und weist darauf hin; gestempelt wird dann weiter in Odoo, Korrekturen
+  trägt die zuständige Person ein.
 - Wer nur die Anwesenheiten anderer genehmigt, hat in Odoo das Recht *Sachbearbeiter:
   Anwesenheiten verwalten*, darf aber nicht für sich selbst stempeln. Das zeigt Odoo erst beim
   Versuch; die App blendet das Stempeln dann aus. Nach einer Änderung der Rechte in den
@@ -110,7 +112,7 @@ bis zum Beenden der App erhalten und verlässt den Mac nicht.
 
 ## Wie die App mit Odoo spricht
 
-- **Odoo 19:** die Schnittstelle JSON-2 (`/json/2/<Modell>/<Methode>`) mit dem API-Schlüssel.
+- **Odoo 19 und 20:** die Schnittstelle JSON-2 (`/json/2/<Modell>/<Methode>`) mit dem API-Schlüssel.
 - **Odoo 17 und 18** sowie Odoo Online ohne JSON-2: die ältere Schnittstelle JSON-RPC
   (`/jsonrpc`) mit Benutzername und API-Schlüssel. Odoo hat sie mit Version 19 abgekündigt und
   will sie mit Odoo 22 entfernen.
@@ -196,9 +198,11 @@ braucht einen API-Schlüssel von App Store Connect (Hinweise im Skript).
 - Tests: `xcodebuild test -project Zeiterfassung.xcodeproj -scheme Zeiterfassung -destination 'platform=macOS'`.
   Sie laufen gegen ein simuliertes Odoo im Arbeitsspeicher.
 - Test-Odoo: `dev/start-test-odoo.sh` startet mit Docker ein Odoo 19 mit Demodaten auf
-  `http://localhost:8079` und legt API-Schlüssel für vier Benutzer an (in `dev/.env`): einen
-  Administrator, eine Mitarbeiterin ohne Sonderrechte, einen Sachbearbeiter, dem Odoo das
-  eigene Stempeln verweigert, und eine Benutzerin mit Mitarbeitern in zwei Firmen. Die Tests in
+  `http://localhost:8079`, mit `20`, `18` oder `17` dahinter die andere Version auf eigenem Port.
+  Es legt API-Schlüssel an (in `dev/.env`, sonst `dev/.env-<Version>`) für einen Administrator, eine
+  Mitarbeiterin ohne Sonderrechte, einen Sachbearbeiter, dem Odoo das eigene Stempeln verweigert,
+  eine Benutzerin mit Mitarbeitern in zwei Firmen und ab Odoo 20 einen Benutzer, der nur seine
+  eigenen Anwesenheiten bearbeiten darf. Die Tests in
   `LiveOdooTests.swift` laufen dagegen, wenn die Variablen `TEST_RUNNER_ZEITERFASSUNG_LIVE_*`
   gesetzt sind (`…_LIVE_MULTI_KEY` für die zwei Firmen); nie gegen eine Datenbank mit echten
   Daten.
@@ -249,9 +253,9 @@ Mitwirkende, MIT-Lizenz und weitere freie Lizenzen); der Lizenztext liegt in der
 `Contents/Resources/Sparkle-LICENSE.txt` und im Repository unter
 `Zeiterfassung/Resources/Sparkle-LICENSE.txt`.
 
-*English: A macOS menu bar app to log your own timesheets and attendance in Odoo 17–19: pick
+*English: A macOS menu bar app to log your own timesheets and attendance in Odoo 17–20: pick
 project and task, enter the duration or time it with start and stop, check in and out with one
-click; the menu bar shows the running timer, today's project time or attendance. Uses JSON-2 (Odoo 19) or JSON-RPC (Odoo 17/18) with a personal API key stored in
+click; the menu bar shows the running timer, today's project time or attendance. Uses JSON-2 (Odoo 19 and 20) or JSON-RPC (Odoo 17/18) with a personal API key stored in
 the Keychain. Signed and notarized DMG releases, updates via Sparkle. User interface in German,
 English and French. Alpha, AGPL-3.0, no warranty. Not affiliated with Odoo S.A.*
 

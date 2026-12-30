@@ -62,17 +62,20 @@ struct OdooService: Sendable {
 
         let attendanceFields = try await fieldNames(of: "hr.attendance")
         let attendance: Capabilities.Status = attendanceFields == nil ? .notInstalled : (hasEmployee ? .available : .noEmployee)
-        let canStamp = attendance == .available ? await canCreate("hr.attendance") : false
+        let canStamp = attendance == .available ? await isAllowed("create", on: "hr.attendance") : false
 
         var schema = Schema()
         if timesheets == .available, let lineFields {
             schema.projectHasTemplates = try await fieldNames(of: "project.project")?.contains("is_template") ?? false
             schema.taskHasIsClosed = try await fieldNames(of: "project.task")?.contains("is_closed") ?? false
-            schema.lineHasInvoice = lineFields.contains("timesheet_invoice_id")
+            schema.lineInvoiceField = ["reinvoice_move_id", "timesheet_invoice_id"].first(where: lineFields.contains)
             schema.lineHasValidated = lineFields.contains("validated")
         }
+        var canDeleteAttendance: Bool?
         if attendance == .available, let attendanceFields {
             schema.attendanceHasModes = attendanceFields.contains("in_mode") && attendanceFields.contains("out_mode")
+            schema.attendanceHasStatus = attendanceFields.isSuperset(of: ["state", "work_entry_type_id", "break_duration"])
+            if schema.attendanceHasStatus, canStamp { canDeleteAttendance = await isAllowed("unlink", on: "hr.attendance") }
             if attendanceFields.contains("arbzg_missing_break") {
                 // Die Regeln gelten je Firma, hier für die, in der gestempelt wird.
                 let companyID = organization?.employees.first { $0.id == employeeID }?.companyID ?? mainCompanyID
@@ -81,7 +84,7 @@ struct OdooService: Sendable {
         }
 
         return Capabilities(userName: userName, timesheets: timesheets, attendance: attendance, canStamp: canStamp,
-                            employeeID: employeeID, schema: schema, organization: organization)
+                            canDeleteAttendance: canDeleteAttendance, employeeID: employeeID, schema: schema, organization: organization)
     }
 
     /// Firmen und Mitarbeiter des Benutzers. Die Mitarbeiter anderer Firmen stehen nicht in
@@ -139,14 +142,14 @@ struct OdooService: Sendable {
         return rules
     }
 
-    /// Darf der Benutzer Datensätze dieses Modells anlegen? `has_access` gibt es ab Odoo 18,
-    /// davor `check_access_rights`.
-    private func canCreate(_ model: String) async -> Bool {
-        if let allowed = try? await call(model, "has_access", ids: [], ["operation": "create"]).boolValue {
+    /// Darf der Benutzer Datensätze dieses Modells anlegen (`create`) oder löschen (`unlink`)?
+    /// `has_access` gibt es ab Odoo 18, davor `check_access_rights`.
+    private func isAllowed(_ operation: String, on model: String) async -> Bool {
+        if let allowed = try? await call(model, "has_access", ids: [], ["operation": .string(operation)]).boolValue {
             return allowed
         }
         if let allowed = try? await call(model, "check_access_rights",
-                                         ["operation": "create", "raise_exception": false]).boolValue {
+                                         ["operation": .string(operation), "raise_exception": false]).boolValue {
             return allowed
         }
         return false
@@ -199,7 +202,7 @@ struct OdooService: Sendable {
 
     func timesheets(on day: CalendarDay) async throws -> [TimesheetEntry] {
         var fields: [JSONValue] = ["name", "project_id", "task_id", "unit_amount", "date", "company_id", "employee_id"]
-        if schema.lineHasInvoice { fields.append("timesheet_invoice_id") }
+        if let invoiceField = schema.lineInvoiceField { fields.append(.string(invoiceField)) }
         if schema.lineHasValidated { fields.append("validated") }
         let rows = try await call("account.analytic.line", "search_read", [
             "domain": [["user_id", "=", .int(uid)], ["project_id", "!=", false], ["date", "=", .string(day.odooString)]],
@@ -212,7 +215,7 @@ struct OdooService: Sendable {
             var lock: TimesheetEntry.Lock?
             if row["validated"]?.boolValue == true {
                 lock = .validated
-            } else if row["timesheet_invoice_id"]?.reference != nil {
+            } else if let invoiceField = schema.lineInvoiceField, row[invoiceField]?.reference != nil {
                 lock = .invoiced
             }
             return TimesheetEntry(
@@ -272,18 +275,23 @@ struct OdooService: Sendable {
 
     // MARK: - Anwesenheit
 
-    /// Eigene Anwesenheiten, die an diesem Tag (Ortszeit) begonnen haben.
+    /// Eigene Anwesenheiten, die an diesem Tag (Ortszeit) begonnen haben. Ab Odoo 20 ohne abgelehnte und
+    /// ohne die Zeilen, die Odoo nach seinen Zeitregeln für fehlende Stunden anlegt.
     /// - Parameter employeeID: Der Mitarbeiter, mit dem gestempelt wird; ohne ihn alle des Benutzers.
     func attendances(on day: CalendarDay, employeeID: Int? = nil,
                      calendar: Calendar = .gregorianLocal) async throws -> [AttendancePeriod] {
         let start = day.startDate(calendar: calendar)
         let end = day.adding(days: 1, calendar: calendar).startDate(calendar: calendar)
+        var domain: [JSONValue] = [
+            attendanceOwner(employeeID),
+            ["check_in", ">=", .string(OdooDateTime.string(from: start))],
+            ["check_in", "<", .string(OdooDateTime.string(from: end))],
+        ]
+        if schema.attendanceHasStatus {
+            domain += [["state", "!=", "refused"], ["work_entry_type_id.count_as", "=", "working_time"]]
+        }
         let rows = try await call("hr.attendance", "search_read", [
-            "domain": [
-                attendanceOwner(employeeID),
-                ["check_in", ">=", .string(OdooDateTime.string(from: start))],
-                ["check_in", "<", .string(OdooDateTime.string(from: end))],
-            ],
+            "domain": .array(domain),
             "fields": attendanceFields,
             "order": "check_in asc",
         ])
@@ -306,7 +314,10 @@ struct OdooService: Sendable {
     }
 
     private var attendanceFields: JSONValue {
-        schema.attendanceHasModes ? ["check_in", "check_out", "in_mode", "out_mode"] : ["check_in", "check_out"]
+        var fields: [JSONValue] = ["check_in", "check_out"]
+        if schema.attendanceHasModes { fields += ["in_mode", "out_mode"] }
+        if schema.attendanceHasStatus { fields.append("break_duration") }
+        return .array(fields)
     }
 
     func checkIn(employeeID: Int, at date: Date) async throws {
@@ -350,7 +361,8 @@ struct OdooService: Sendable {
                   let checkIn = row["check_in"]?.stringValue.flatMap(OdooDateTime.date(from:)) else { return nil }
             let period = AttendancePeriod(id: id, checkIn: checkIn,
                                           checkOut: row["check_out"]?.stringValue.flatMap(OdooDateTime.date(from:)),
-                                          inMode: row["in_mode"]?.stringValue, outMode: row["out_mode"]?.stringValue)
+                                          inMode: row["in_mode"]?.stringValue, outMode: row["out_mode"]?.stringValue,
+                                          breakMinutes: Int(((row["break_duration"]?.doubleValue ?? 0) * 60).rounded()))
             // Die Abwesenheitserkennung von Odoo legt für Tage ohne Anwesenheit Einträge von einer
             // Sekunde an (beide Seiten „technical“). Das ist keine Anwesenheit.
             if period.isTechnical, period.outMode == "technical", let checkOut = period.checkOut,

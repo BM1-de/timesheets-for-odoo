@@ -239,7 +239,9 @@ struct FeatureStatus: Equatable {
                                  text: String(localized: "Odoo-App „Anwesenheiten“ gefunden"), isAvailable: true)
         case .available:
             return FeatureStatus(symbol: "info.circle.fill", color: .blue,
-                                 text: String(localized: "Gefunden. Stempeln und Korrigieren braucht in Odoo das Recht „Sachbearbeiter: Alle Anwesenheiten verwalten“, bis dahin nur Anzeige."),
+                                 text: capabilities.schema.attendanceHasStatus
+                                     ? String(localized: "Gefunden. Stempeln und Korrigieren braucht in Odoo das Recht „Eigenständige Bearbeitung der Anwesenheit“, bis dahin nur Anzeige.")
+                                     : String(localized: "Gefunden. Stempeln und Korrigieren braucht in Odoo das Recht „Sachbearbeiter: Alle Anwesenheiten verwalten“, bis dahin nur Anzeige."),
                                  isAvailable: true)
         case .notInstalled:
             return problem(String(localized: "Die Odoo-App „Anwesenheiten“ ist nicht installiert. Nach der Installation auf „Erneut prüfen“ klicken."))

@@ -49,7 +49,7 @@ enum DemoData {
             return OdooDateTime.string(from: calendar.date(bySettingHour: hour, minute: minute, second: 0, of: start) ?? start)
         }
 
-        let odoo = FakeOdoo(mode: .odoo19)
+        let odoo = FakeOdoo(mode: .odoo20)
         odoo.withLock {
             odoo.apiKey = DemoServer.apiKey
             odoo.logsCalls = false

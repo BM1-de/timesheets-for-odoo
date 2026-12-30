@@ -51,8 +51,9 @@ have to install the next version from the DMG by hand.
    Its text becomes the release notes on GitHub and in the update window of the app.
 2. **Checks before tagging:**
    - unit tests: `xcodebuild test -project Zeiterfassung.xcodeproj -scheme Zeiterfassung -destination 'platform=macOS'`;
-   - live tests against a fresh test database from `dev/start-test-odoo.sh` with the keys of
-     all three test users (`TEST_RUNNER_ZEITERFASSUNG_LIVE_URL`, `…_KEY`, `…_LOGIN`, `…_DB`);
+   - live tests against the test databases from `dev/start-test-odoo.sh` (Odoo 19 and, with the
+     argument `20`, `18` or `17`, the other versions) with the keys of all test users
+     (`TEST_RUNNER_ZEITERFASSUNG_LIVE_URL`, `…_KEY`, `…_LOGIN`, `…_DB`);
    - a short manual run of the built app: sign in, book an entry, check in and out, switch the
      functions in the settings.
 3. **No real data:** the repository contains invented names only; screenshots come from
